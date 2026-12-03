@@ -7,7 +7,10 @@ authors = [
     { name = "Paul Kim", email = "spkim@protonmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+]
 
 [project.scripts]
 aiv-conformity = "aiv_conformity:main"

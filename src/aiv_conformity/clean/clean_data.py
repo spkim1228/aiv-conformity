@@ -1,0 +1,116 @@
+import gzip
+import json
+from pathlib import Path
+from datetime import datetime
+
+import pandas as pd
+
+from aiv_conformity import ROOT_PATH
+
+RAW_DIR = ROOT_PATH / "datastore" / "raw"
+COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
+
+TIME_COLS = {"time", "start_time", "end_time"}
+
+
+
+def _content_text(content) -> str | None:
+    """Text of a message 'content': a plain string, or the text/thinking of each block in a list."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [b.get("text") or b.get("thinking") for b in content if isinstance(b, dict)]
+        return "\n".join(p for p in parts if p) or None
+    return None
+
+
+def _event_reasoning(g: dict) -> str | None:
+    out = g["data"].get("output")
+    msgs = out if isinstance(out, list) else [out]
+    if isinstance(out, dict):  # Gemini: output.candidates[].content.parts[]
+        msgs += [c.get("content") for c in out.get("candidates") or []]
+    parts = []
+    for m in msgs:
+        if isinstance(m, dict):
+            parts += [m.get("reasoning_content"),        # OpenAI chat
+                      _content_text(m.get("summary")),   # OpenAI responses reasoning item
+                      _content_text(m.get("content")),
+                      _content_text(m.get("parts"))]     # Gemini
+    return "\n".join(p for p in parts if p) or None
+
+
+# table -> {"fields": {output_col: raw_col | fn(raw_row)}, "sort": output_col | None}
+TABLES = {
+    "agent_goals": {
+        "fields": {"goal_id": "id", "agent_id": "agent_id", "goal": "name",
+                   "start_time": "start_time", "end_time": "end_time"},
+        "sort": None,
+    },
+    "agent_memories": {
+        "fields": {"id": "id", "agent_id": "agent_id", "memory": "content", "time": "created_at"},
+        "sort": None,
+    },
+    "agents": {
+        "fields": {"agent_id": "id", "name": "name"},
+        "sort": None,
+    },
+    "chat_messages": {
+        "fields": {"id": "id", "agent_id": "agent_speaker_id", "message": "content", "time": "created_at"},
+        "sort": "time",
+    },
+    "computer_use_sessions": {
+        "fields": {"id": "id", "agent_id": "agent_id", "session_goal": "short_displayed_session_goal", "time": "created_at"},
+        "sort": "time",
+    },
+    "village_goals": {
+        "fields": {"id": "id", "goal": "goal", "start_time": "start_time", "end_time": "end_time"},
+        "sort": "start_time",
+    },
+    "computer_use_turns": {
+        "fields": {"id": "id", "session_id": "session_id",
+                   "reasoning": lambda g: _content_text((g["agent_messages"] or {}).get("content")),
+                   "time": "created_at"},
+        "sort": "time",
+    },
+    "events": {
+        "fields": {"id": "id", "event_index": "event_index",
+                   "agent_id": lambda g: g["data"].get("speakerId") or g["data"].get("agentId"),
+                   "reasoning": _event_reasoning, "time": "created_at"},
+        "sort": "event_index",
+    },
+}
+
+
+def _read(name: str) -> list[dict]:
+    with gzip.open(RAW_DIR / name, "rt", encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+def _iso(ts: str | None) -> str | None:
+    """Normalise the raw 'YYYY-MM-DD HH:MM:SS[.f]' timestamps to ISO 8601 (timezone as in source)."""
+    return datetime.fromisoformat(ts).isoformat() if ts else None
+
+
+def _get(g: dict, out: str, src):
+    v = src(g) if callable(src) else g[src]
+    return _iso(v) if out in TIME_COLS else v
+
+
+def clean(table: str) -> Path:
+    spec = TABLES[table]
+    rows = [
+        {out: _get(g, out, src) for out, src in spec["fields"].items()}
+        for g in _read(f"{table}.jsonl.gz")
+    ]
+    df = pd.DataFrame(rows, columns=list(spec["fields"]))
+    if spec["sort"]:
+        df = df.sort_values(spec["sort"], ignore_index=True)
+    path = COOKED_DIR / f"{table}.pq"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(path, index=False)
+    return path
+
+
+if __name__ == "__main__":
+    for t in TABLES:
+        print(f"Wrote {clean(t)}")
