@@ -1,9 +1,8 @@
 import gzip
 import json
+import pandas as pd
 from pathlib import Path
 from datetime import datetime
-
-import pandas as pd
 
 from aiv_conformity import ROOT_PATH
 
@@ -39,7 +38,18 @@ def _event_reasoning(g: dict) -> str | None:
     return "\n".join(p for p in parts if p) or None
 
 
-# table -> {"fields": {output_col: raw_col | fn(raw_row)}, "sort": output_col | None}
+def _cc_thinking(g: dict) -> str | None:
+    """Joined 'thinking' blocks of a Claude Code SDK message (content.message.content[])."""
+    msg = (g["content"] or {}).get("message") if isinstance(g["content"], dict) else None
+    blocks = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(blocks, list):
+        return None
+    parts = [b.get("thinking") for b in blocks if isinstance(b, dict) and b.get("type") == "thinking"]
+    return "\n".join(p for p in parts if p) or None
+
+
+# table -> {"fields": {output_col: raw_col | fn(raw_row)}, "sort": output_col | None,
+#           "required": output_col (optional; rows where it is null are dropped)}
 TABLES = {
     "agent_goals": {
         "fields": {"goal_id": "id", "agent_id": "agent_id", "goal": "name",
@@ -61,6 +71,11 @@ TABLES = {
     "computer_use_sessions": {
         "fields": {"id": "id", "agent_id": "agent_id", "session_goal": "short_displayed_session_goal", "time": "created_at"},
         "sort": "time",
+    },
+    "claude_code_messages": {
+        "fields": {"id": "id", "agent_id": "agent_id", "thinking": _cc_thinking, "time": "created_at"},
+        "sort": "time",
+        "required": "thinking",
     },
     "village_goals": {
         "fields": {"id": "id", "goal": "goal", "start_time": "start_time", "end_time": "end_time"},
@@ -103,6 +118,8 @@ def clean(table: str) -> Path:
         for g in _read(f"{table}.jsonl.gz")
     ]
     df = pd.DataFrame(rows, columns=list(spec["fields"]))
+    if spec.get("required"):
+        df = df.dropna(subset=[spec["required"]])
     if spec["sort"]:
         df = df.sort_values(spec["sort"], ignore_index=True)
     path = COOKED_DIR / f"{table}.pq"
