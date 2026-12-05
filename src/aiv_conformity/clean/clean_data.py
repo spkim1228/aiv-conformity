@@ -7,7 +7,7 @@ from datetime import datetime
 from aiv_conformity import ROOT_PATH
 
 RAW_DIR = ROOT_PATH / "datastore" / "raw"
-COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
+CLEAN_DIR = ROOT_PATH / "datastore" / "cooked" / "cleaned"
 
 TIME_COLS = {"time", "start_time", "end_time"}
 
@@ -122,7 +122,7 @@ def clean(table: str) -> Path:
         df = df.dropna(subset=[spec["required"]])
     if spec["sort"]:
         df = df.sort_values(spec["sort"], ignore_index=True)
-    path = COOKED_DIR / f"{table}.pq"
+    path = CLEAN_DIR / f"{table}.pq"
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, index=False)
     return path
