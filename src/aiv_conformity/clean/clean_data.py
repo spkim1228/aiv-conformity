@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from aiv_conformity import ROOT_PATH
 
 RAW_DIR = ROOT_PATH / "datastore" / "raw"
-COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
+CLEAN_DIR = ROOT_PATH / "datastore" / "cooked" / "cleaned"
 
 TIME_COLS = {"time", "start_time", "end_time"}
 
@@ -136,8 +136,8 @@ def clean(table: str, batch_size: int = 20_000) -> Path:
                             for b in batched(rows, batch_size)]
                            or [schema.empty_table()])
     if spec["sort"]:
-        tbl = tbl.sort_by(spec["sort"])
-    path = COOKED_DIR / f"{table}.pq"
+        df = df.sort_values(spec["sort"], ignore_index=True)
+    path = CLEAN_DIR / f"{table}.pq"
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(tbl, path)
     return path
