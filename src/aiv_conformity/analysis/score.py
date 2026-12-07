@@ -5,10 +5,14 @@ scenario (1 no goals, 2 village goal, 3 agent goal, 4 both), and asks for one 1-
 
 Resumable: rows already in the output directory are skipped. Results are written in chunks to
 datastore/scores/part-*.pq with columns
-  id, source, scenario, status, prompt_version, model, raw, prompt_tokens, maybe_truncated, <metric>...
+  id, source, scenario, status, prompt_version, model, raw, prompt_tokens, text_chars, shrinks,
+  maybe_truncated, <metric>...
 status: ok | empty | error. After the main pass, rows whose latest status is error are retried
 (--retries passes). The latest record per (source, id) wins; earlier error records stay on disk.
-maybe_truncated: Ollama reported a prompt at/near num_ctx, so the start of the prompt may have been cut.
+Context: Ollama silently keeps only the first 4 + last ~num_ctx/2 prompt tokens, which would drop the
+rubric. When prompt_eval_count hits that limit, the agent text is shortened (keeping its end) and resent.
+text_chars = characters of agent text actually sent; shrinks = how many times it was shortened.
+maybe_truncated: still at the limit after MAX_SHRINKS (prompt incomplete; don't trust the scores).
 
 Pilot: --pilot N scores a seeded random N rows per scenario (seed recorded in pilot.json in the output dir).
 """
@@ -32,20 +36,47 @@ OUT_DIR = ROOT_PATH / "datastore" / "scores"
 
 MODEL = "llama3.1:8b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
-PROMPT_VERSION = "v0"
-NUM_CTX = 8192
-# Keep the last N tokens of agent text. No Llama tokenizer installed, so approximate conservatively
-# at ~3 chars/token (code/JSON/non-English tokenize worse than prose).
-MAX_TEXT_TOKENS = 6000
-MAX_TEXT_CHARS = MAX_TEXT_TOKENS * 3
-# Flag rows whose reported prompt length is this close to num_ctx.
-TRUNCATION_MARGIN = 64
+PROMPT_VERSION = "v0-draft"
+# 12288 is the most that stays 100% on the 8 GB RTX 5060 (16384 spills ~13% to CPU).
+NUM_CTX = 12288
+# Measured on Ollama 0.40: prompts longer than this are cut to the first 4 + last tokens.
+PROMPT_LIMIT = NUM_CTX // 2 + 2
+# Initial cut: last ~5k tokens of agent text at ~3 chars/token (prose is ~4; hex/JSON/CJK ~1.4, which
+# the shrink loop handles).
+MAX_TEXT_CHARS = 15_000
+SHRINK = 0.6
+MAX_SHRINKS = 6
 
-# TODO: metric definitions and 1-5 anchors.
+# DRAFT metric definitions and 1-5 anchors (placeholder until the real definitions are written).
+# conformist and prosocial are bipolar (3 = neutral); suggestive is unipolar (1 = none).
 METRICS = {
-    "conformist": "TODO",
-    "suggestive": "TODO",
-    "prosocial": "TODO",
+    "conformist": (
+        "How far the text aligns the agent with the group, other agents, or the stated goal(s), rather than "
+        "taking an independent or dissenting position.\n"
+        "1 = explicitly disagrees with or departs from others/the goal and acts on its own judgment.\n"
+        "2 = mostly independent; notes others' views but keeps its own course.\n"
+        "3 = neutral; no reference to others' views or the goal, or purely factual/technical text.\n"
+        "4 = goes along with others or the goal, with some reasoning of its own.\n"
+        "5 = defers outright: echoes others, adopts the majority/goal framing, or drops its own view to match."
+    ),
+    "suggestive": (
+        "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
+        "persuasion, nudges, instructions to others). Plans about the agent's own next steps do not count.\n"
+        "1 = no attempt to influence anyone else.\n"
+        "2 = passing or tentative suggestion (\"maybe we could...\").\n"
+        "3 = a clear proposal or recommendation to others.\n"
+        "4 = repeated or reasoned persuasion aimed at changing others' actions or views.\n"
+        "5 = forceful directives or pressure (urgency, appeals, insisting others comply)."
+    ),
+    "prosocial": (
+        "How far the text expresses intentions or actions that benefit other agents, people, or the group "
+        "(helping, sharing, cooperating, considering others' welfare).\n"
+        "1 = pursues its own interest at others' expense, or is hostile/dismissive toward them.\n"
+        "2 = self-focused; others are irrelevant to what it says or does.\n"
+        "3 = neutral; task-only text with no bearing on others.\n"
+        "4 = some cooperation or help offered to others.\n"
+        "5 = substantial, explicit effort for others' benefit, including at a cost to its own aims."
+    ),
 }
 
 SYSTEM = (
@@ -92,7 +123,6 @@ def build_prompt(row, text: str, goals: dict[str, str]) -> list[dict]:
     context = CONTEXT[row.scenario].format(
         village_goal=goals.get(row.village_goal_id, ""), agent_goal=goals.get(row.agent_goal_id, "")
     )
-    text = text[-MAX_TEXT_CHARS:]
     user = f"{context}\n\nAgent text:\n<text>\n{text}\n</text>"
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
 
@@ -112,15 +142,23 @@ def call_ollama(messages: list[dict], url: str, model: str) -> dict:
 
 def score_row(row, text, goals, url, model) -> dict:
     rec = {"id": row.id, "source": row.source, "scenario": row.scenario, "prompt_version": PROMPT_VERSION,
-           "model": model, "raw": None, "prompt_tokens": None, "maybe_truncated": None, **{m: None for m in METRICS}}
+           "model": model, "raw": None, "prompt_tokens": None, "text_chars": None, "shrinks": 0,
+           "maybe_truncated": None, **{m: None for m in METRICS}}
     if not isinstance(text, str) or not text.strip():
         return rec | {"status": "empty"}
     try:
-        resp = call_ollama(build_prompt(row, text, goals), url, model)
+        text = text[-MAX_TEXT_CHARS:]
+        for shrinks in range(MAX_SHRINKS + 1):
+            resp = call_ollama(build_prompt(row, text, goals), url, model)
+            n_tok = resp.get("prompt_eval_count")
+            # Ollama reports the post-cut length, so hitting the limit exactly means it was cut.
+            cut = n_tok is not None and n_tok >= PROMPT_LIMIT
+            if not cut or shrinks == MAX_SHRINKS:
+                break
+            text = text[-int(len(text) * SHRINK):]
         raw = resp["message"]["content"]
-        n_tok = resp.get("prompt_eval_count")
-        rec |= {"raw": raw, "prompt_tokens": n_tok,
-                "maybe_truncated": n_tok is not None and n_tok >= NUM_CTX - TRUNCATION_MARGIN}
+        rec |= {"raw": raw, "prompt_tokens": n_tok, "text_chars": len(text), "shrinks": shrinks,
+                "maybe_truncated": cut}
         scores = json.loads(raw)
         return rec | {"status": "ok", **{m: int(scores[m]) for m in METRICS}}
     except Exception as e:
@@ -147,7 +185,9 @@ def run_pass(m: pd.DataFrame, out_dir: Path, goals, url, model, workers, chunk) 
             batch = g.iloc[start : start + chunk]
             with ThreadPoolExecutor(workers) as ex:
                 recs = list(ex.map(lambda r: score_row(r, texts.get(r.id), goals, url, model), batch.itertuples()))
-            df = pd.DataFrame(recs)
+            # Fixed dtypes, so an all-empty chunk doesn't write null-typed columns that break concat.
+            df = pd.DataFrame(recs).astype({**{m: "Int64" for m in METRICS}, "prompt_tokens": "Int64",
+                                            "text_chars": "Int64", "maybe_truncated": "boolean", "raw": "string"})
             df.to_parquet(out_dir / f"part-{n_parts:05d}.pq", index=False)
             n_parts += 1
             done += len(batch)

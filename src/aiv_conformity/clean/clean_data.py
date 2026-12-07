@@ -136,10 +136,11 @@ def clean(table: str, batch_size: int = 20_000) -> Path:
                             for b in batched(rows, batch_size)]
                            or [schema.empty_table()])
     if spec["sort"]:
-        df = df.sort_values(spec["sort"], ignore_index=True)
+        tbl = tbl.sort_by(spec["sort"])
     path = CLEAN_DIR / f"{table}.pq"
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(tbl, path)
+    # Small row groups so downstream readers (e.g. agent_memories, ~11 GB of text) can stream.
+    pq.write_table(tbl, path, row_group_size=batch_size, compression="zstd")
     return path
 
 

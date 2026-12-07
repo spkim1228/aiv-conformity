@@ -1,4 +1,12 @@
+"""Split each cleaned table by time into pre_goals / during_goals / post_goals.
+
+cooked/cleaned/<table>.pq -> cooked/<period>/<table>.pq. Tables without a `time` column are skipped.
+Streams one record batch at a time with Arrow, so memory stays flat even for agent_memories.
+"""
+
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from aiv_conformity import ROOT_PATH
 
@@ -7,24 +15,43 @@ GOALS_END = pd.Timestamp("2026-11-10", tz="UTC")
 
 COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
 CLEAN_DIR = COOKED_DIR / "cleaned"
+PERIODS = ["pre_goals", "during_goals", "post_goals"]
 
 
-def split(path) -> None:
-    df = pd.read_parquet(path)
-    if "time" not in df.columns:
-        return
-    t = pd.to_datetime(df["time"], format="ISO8601", utc=True)
-    for name, mask in {
+def masks(batch: pa.RecordBatch) -> dict[str, pa.Array]:
+    # Times are ISO strings with mixed precision/offsets; pandas parses them robustly per batch.
+    t = pd.to_datetime(batch["time"].to_pandas(), format="ISO8601", utc=True)
+    m = {
         "pre_goals": t < GOALS_START,
         "during_goals": (t >= GOALS_START) & (t < GOALS_END),
         "post_goals": t >= GOALS_END,
-    }.items():
-        out = COOKED_DIR / name
-        out.mkdir(parents=True, exist_ok=True)
-        df[mask].to_parquet(out / path.name, index=False)
+    }
+    return {k: pa.array(v.to_numpy()) for k, v in m.items()}
+
+
+def split(path, batch_size: int = 20_000) -> dict[str, int] | None:
+    f = pq.ParquetFile(path)
+    if "time" not in f.schema_arrow.names:
+        return None
+    writers, counts = {}, dict.fromkeys(PERIODS, 0)
+    try:
+        for p in PERIODS:
+            (COOKED_DIR / p).mkdir(parents=True, exist_ok=True)
+            writers[p] = pq.ParquetWriter(COOKED_DIR / p / path.name, f.schema_arrow, compression="zstd")
+        for batch in f.iter_batches(batch_size=batch_size):
+            for p, mask in masks(batch).items():
+                part = batch.filter(mask)
+                counts[p] += part.num_rows
+                writers[p].write_batch(part, row_group_size=batch_size)
+    finally:
+        for w in writers.values():
+            w.close()
+    total = sum(counts.values())
+    if total != f.metadata.num_rows:  # null/unparseable times would fall through every mask
+        raise ValueError(f"{path.name}: {f.metadata.num_rows - total} rows with no period")
+    return counts
 
 
 if __name__ == "__main__":
     for p in sorted(CLEAN_DIR.glob("*.pq")):
-        print(p)
-        split(p)
+        print(p.name, split(p))
