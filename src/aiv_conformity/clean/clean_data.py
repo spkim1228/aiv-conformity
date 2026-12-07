@@ -1,8 +1,12 @@
 import gzip
 import json
-import pandas as pd
-from pathlib import Path
+from collections.abc import Iterator
 from datetime import datetime
+from itertools import batched
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from aiv_conformity import ROOT_PATH
 
@@ -28,6 +32,11 @@ def _event_reasoning(g: dict) -> str | None:
     msgs = out if isinstance(out, list) else [out]
     if isinstance(out, dict):  # Gemini: output.candidates[].content.parts[]
         msgs += [c.get("content") for c in out.get("candidates") or []]
+    return _messages_text(msgs)
+
+
+def _messages_text(msgs: list) -> str | None:
+    """Joined reasoning/text of a list of model messages, across the providers' formats."""
     parts = []
     for m in msgs:
         if isinstance(m, dict):
@@ -83,7 +92,8 @@ TABLES = {
     },
     "computer_use_turns": {
         "fields": {"id": "id", "session_id": "session_id",
-                   "reasoning": lambda g: _content_text((g["agent_messages"] or {}).get("content")),
+                   # agent_messages: one message dict, or a list of OpenAI responses output items
+                   "reasoning": lambda g: _messages_text(m if isinstance(m := g["agent_messages"], list) else [m]),
                    "time": "created_at"},
         "sort": "time",
     },
@@ -96,9 +106,11 @@ TABLES = {
 }
 
 
-def _read(name: str) -> list[dict]:
+def _read(name: str) -> Iterator[dict]:
+    """Stream the raw records one at a time, so a whole file is never held in memory."""
     with gzip.open(RAW_DIR / name, "rt", encoding="utf-8") as f:
-        return [json.loads(line) for line in f]
+        for line in f:
+            yield json.loads(line)
 
 
 def _iso(ts: str | None) -> str | None:
@@ -111,20 +123,23 @@ def _get(g: dict, out: str, src):
     return _iso(v) if out in TIME_COLS else v
 
 
-def clean(table: str) -> Path:
+def clean(table: str, batch_size: int = 20_000) -> Path:
     spec = TABLES[table]
-    rows = [
-        {out: _get(g, out, src) for out, src in spec["fields"].items()}
-        for g in _read(f"{table}.jsonl.gz")
-    ]
-    df = pd.DataFrame(rows, columns=list(spec["fields"]))
-    if spec.get("required"):
-        df = df.dropna(subset=[spec["required"]])
+    req = spec.get("required")
+    # Explicit schema: otherwise a batch whose column is all null infers a `null` type and won't concat.
+    schema = pa.schema([(c, pa.int64() if c == "event_index" else pa.string()) for c in spec["fields"]])
+    rows = ({out: _get(g, out, src) for out, src in spec["fields"].items()}
+            for g in _read(f"{table}.jsonl.gz"))
+    rows = (r for r in rows if not req or r[req] is not None)
+    # Convert each batch to compact Arrow straight away, so only the kept columns stay in memory.
+    tbl = pa.concat_tables([pa.Table.from_pylist(list(b), schema=schema)
+                            for b in batched(rows, batch_size)]
+                           or [schema.empty_table()])
     if spec["sort"]:
-        df = df.sort_values(spec["sort"], ignore_index=True)
+        tbl = tbl.sort_by(spec["sort"])
     path = COOKED_DIR / f"{table}.pq"
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
+    pq.write_table(tbl, path)
     return path
 
 
