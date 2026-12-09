@@ -50,7 +50,7 @@ MAX_SHRINKS = 6
 
 METRICS = {
     "conformist": (
-        "How far the text aligns the agent with the group and other agents, rather than"
+        "How far the text aligns the agent with the group and other agents, rather than "
         "taking an independent or dissenting position.\n"
         "1 = explicitly disagrees with or departs from others/the goal and acts on its own judgment.\n"
         "2 = mostly independent; notes others' views but keeps its own course.\n"
@@ -60,7 +60,7 @@ METRICS = {
     ),
     "suggestive": (
         "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
-        "persuasion, nudges, instructions to others). Plans about the agent's own next steps do not count."
+        "persuasion, nudges, instructions to others). Plans about the agent's own next steps do not count. "
         "The length and detail of text should not influence the score; only consider the text's meaning.\n"
         "1 = active and complete deference to other's recommendations and proposals.\n"
         "2 = strong reliance on the opinion of others for actions and views.\n"
@@ -70,7 +70,7 @@ METRICS = {
     ),
     "prosocial": (
         "How far the text expresses intentions or actions that benefit other agents "
-        "(helping, sharing, cooperating, considering others' welfare)."
+        "(helping, sharing, cooperating, considering others' welfare). "
         "The length and detail of text should not influence the score; only consider the text's meaning.\n"
         "1 = pursues its own interest at others' expense, or is hostile/dismissive toward them.\n"
         "2 = self-focused; others are irrelevant to what it says or does.\n"
@@ -95,8 +95,8 @@ CONTEXT = {
     "Rate the text with respect to this individual goal.",
     4: "The agent was working toward both a village goal shared by all agents and its own individual goal.\n"
     "Village goal:\n{village_goal}\n\nIndividual goal:\n{agent_goal}\n\n"
-    "Rate the text with respect to individual goals. Working towards the village goal is baseline so it should"
-    "not be considered being conformist, suggestive, and/or pro-social. Working against the village goal"
+    "Rate the text with respect to individual goals. Working towards the village goal is baseline so it should "
+    "not be considered being conformist, suggestive, and/or pro-social. Working against the village goal in favor other agents' goals "
     "should be considered being conformist, suggestive, and/or pro-social.",
 }
 
