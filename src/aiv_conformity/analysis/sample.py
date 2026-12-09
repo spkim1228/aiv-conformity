@@ -1,10 +1,10 @@
 """Build a scoring manifest: a fixed-n random sample of row ids per (period, orientation, agent, source).
 
-Reads cooked/<period>/<orientation>/<table>.pq (from split_orientation.py); other/unmatched is ignored.
-Only id/agent_id/time are loaded, never the text, so agent_memories stays cheap. The scorer
-fetches text by id. Empty/null text is not filtered here; the scorer must skip it.
+Reads cooked/clean/<period>/<orientation>/<table>.pq (from split_orientation.py); other/unmatched is ignored.
+Only id/agent_id/time and the text column are loaded. Rows with null/blank text are dropped before
+sampling (--keep-empty to disable), so each cell gets n usable rows; cell_rows counts non-empty rows.
 
-Output: datastore/samples/manifest.pq (+ manifest.json recording n and the shuffle seed) with columns
+Output: datastore/cooked/analysis/samples/manifest.pq (+ manifest.json recording n and the shuffle seed) with columns
   period, orientation, agent_id, source, text_col, id, time, cell_rows,
   village_goal_id, agent_goal_id, scenario
 cell_rows = rows available in the cell, so thin cells (cell_rows < n) can be flagged later.
@@ -16,12 +16,13 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from aiv_conformity import ROOT_PATH
 
-COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
-OUT_PATH = ROOT_PATH / "datastore" / "samples" / "manifest.pq"
+COOKED_DIR = ROOT_PATH / "datastore" / "cooked" / "clean"
+OUT_PATH = ROOT_PATH / "datastore" / "cooked" / "analysis" / "samples" / "manifest.pq"
 
 # pandas infers datetime resolution per column; merge_asof needs both sides identical.
 TS = "datetime64[us, UTC]"
@@ -40,19 +41,25 @@ SOURCES = {
 
 
 def session_agents(cooked_dir) -> pd.DataFrame:
-    s = pq.read_table(cooked_dir / "cleaned" / "computer_use_sessions.pq", columns=["id", "agent_id"])
+    s = pq.read_table(cooked_dir / "orig" / "computer_use_sessions.pq", columns=["id", "agent_id"])
     return s.to_pandas().rename(columns={"id": "session_id"})
 
 
-def load_ids(path, sessions: pd.DataFrame) -> pd.DataFrame:
-    if "agent_id" in pq.read_schema(path).names:
-        return pq.read_table(path, columns=["id", "agent_id", "time"]).to_pandas()
-    df = pq.read_table(path, columns=["id", "session_id", "time"]).to_pandas()
+def load_ids(path, sessions: pd.DataFrame, text_col: str, keep_empty: bool = False) -> pd.DataFrame:
+    has_agent = "agent_id" in pq.read_schema(path).names
+    cols = ["id", "agent_id" if has_agent else "session_id", "time"]
+    tbl = pq.read_table(path, columns=cols + ([] if keep_empty else [text_col]))
+    if not keep_empty:
+        text = pc.utf8_trim_whitespace(tbl[text_col])
+        tbl = tbl.filter(pc.fill_null(pc.greater(pc.utf8_length(text), 0), False)).select(cols)
+    df = tbl.to_pandas()
+    if has_agent:
+        return df
     return df.merge(sessions, on="session_id", how="left").drop(columns="session_id")
 
 
 def load_goals(cooked_dir, table: str, cols: list[str]) -> pd.DataFrame:
-    g = pd.read_parquet(cooked_dir / "cleaned" / f"{table}.pq", columns=cols)
+    g = pd.read_parquet(cooked_dir / "orig" / f"{table}.pq", columns=cols)
     for c in ["start_time", "end_time"]:
         g[c] = pd.to_datetime(g[c], format="ISO8601", utc=True).astype(TS)
     return g.sort_values("start_time")
@@ -73,7 +80,7 @@ def attach_goals(df: pd.DataFrame, village: pd.DataFrame, agent: pd.DataFrame) -
     return df
 
 
-def build(n: int, seed: int, cooked_dir=COOKED_DIR) -> pd.DataFrame:
+def build(n: int, seed: int, keep_empty: bool = False, cooked_dir=COOKED_DIR) -> pd.DataFrame:
     sessions = session_agents(cooked_dir)
     village = load_goals(cooked_dir, "village_goals", ["id", "start_time", "end_time"])
     agent = load_goals(cooked_dir, "agent_goals", ["goal_id", "agent_id", "start_time", "end_time"])
@@ -84,7 +91,7 @@ def build(n: int, seed: int, cooked_dir=COOKED_DIR) -> pd.DataFrame:
                 path = cooked_dir / period / orientation / f"{source}.pq"
                 if not path.exists():
                     continue
-                df = load_ids(path, sessions).dropna(subset=["agent_id"])
+                df = load_ids(path, sessions, text_col, keep_empty).dropna(subset=["agent_id"])
                 df["cell_rows"] = df.groupby("agent_id")["id"].transform("size")
                 df = df.sample(frac=1, random_state=seed).groupby("agent_id").head(n)
                 df = attach_goals(df, village, agent)
@@ -99,13 +106,14 @@ if __name__ == "__main__":
     ap.add_argument("-n", type=int, default=60, help="rows per agent x period x source cell")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=str(OUT_PATH))
+    ap.add_argument("--keep-empty", action="store_true", help="don't drop rows with null/blank text")
     args = ap.parse_args()
-    m = build(args.n, args.seed)
+    m = build(args.n, args.seed, args.keep_empty)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     m.to_parquet(out, index=False)
     # Sidecar so the sample can be reproduced: same n + seed + inputs -> same manifest.
-    meta = {"n": args.n, "seed": args.seed, "rows": len(m), "created": pd.Timestamp.now(tz="UTC").isoformat()}
+    meta = {"n": args.n, "seed": args.seed, "keep_empty": args.keep_empty, "rows": len(m), "created": pd.Timestamp.now(tz="UTC").isoformat()}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=2))
     print(f"{len(m)} rows -> {out} (seed={args.seed}, n={args.n})")
     print(m.groupby(["period", "orientation", "source"]).size().to_string())

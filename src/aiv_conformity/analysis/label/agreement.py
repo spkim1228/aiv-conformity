@@ -1,0 +1,83 @@
+"""Agreement between your labels and model scores (or a second labeller's CSV).
+
+  python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv datastore/cooked/analysis/scores_v2
+  python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv other_person_dev.csv
+
+Per metric, overall and per source: n, Spearman, quadratic weighted kappa, exact and within-1 agreement,
+Spearman of each rater with text length, and the score distributions. Rows blank on either side are skipped.
+Model rows count only if status == ok and not maybe_truncated.
+"""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from aiv_conformity.analysis.score import ANALYSIS_DIR, METRICS
+
+LEVELS = np.arange(1, 6)
+
+
+def rho(a: pd.Series, b: pd.Series) -> float:
+    """Spearman without scipy: Pearson on average ranks."""
+    return a.rank().corr(b.rank())
+
+
+def qwk(a: np.ndarray, b: np.ndarray) -> float:
+    o = pd.crosstab(pd.Categorical(a, LEVELS), pd.Categorical(b, LEVELS), dropna=False).to_numpy(float)
+    e = np.outer(o.sum(1), o.sum(0)) / o.sum()
+    w = (LEVELS[:, None] - LEVELS[None, :]) ** 2
+    den = (w * e).sum()
+    return np.nan if den == 0 else 1 - (w * o).sum() / den
+
+
+def load_labels(path) -> pd.DataFrame:
+    return pd.read_csv(path, usecols=["label_id", "text", *METRICS])
+
+
+def load_model(scores_dir, key: pd.DataFrame) -> pd.DataFrame:
+    d = pd.concat(pd.read_parquet(p) for p in sorted(Path(scores_dir).glob("part-*.pq")))
+    d = d.drop_duplicates(["source", "id"], keep="last")
+    d = d[(d["status"] == "ok") & ~d["maybe_truncated"].fillna(False)]
+    return key[["label_id", "source", "id"]].merge(d[["source", "id", *METRICS]], on=["source", "id"])[["label_id", *METRICS]]
+
+
+def stats(g: pd.DataFrame, metric: str) -> pd.Series:
+    a, b, n_chars = g[f"{metric}_a"], g[f"{metric}_b"], g["chars"]
+    return pd.Series({
+        "n": len(g),
+        "spearman": rho(a, b),
+        "qwk": qwk(a.to_numpy(), b.to_numpy()),
+        "exact": (a == b).mean(),
+        "within1": ((a - b).abs() <= 1).mean(),
+        "len_rho_a": rho(a, n_chars),
+        "len_rho_b": rho(b, n_chars),
+    })
+
+
+def main(labels, against, key_path) -> None:
+    a = load_labels(labels)
+    key = pd.read_parquet(key_path)
+    against = Path(against)
+    b = load_labels(against).drop(columns="text") if against.suffix == ".csv" else load_model(against, key)
+    d = a.merge(b, on="label_id", suffixes=("_a", "_b")).merge(key[["label_id", "source"]], on="label_id", how="left")
+    d["chars"] = d["text"].str.len()
+    print(f"a = {labels}\nb = {against}\n")
+    for m in METRICS:
+        g = d.dropna(subset=[f"{m}_a", f"{m}_b"])
+        if g.empty:
+            print(f"## {m}: no rows labelled on both sides\n")
+            continue
+        table = pd.concat({"ALL": stats(g, m), **{s: stats(x, m) for s, x in g.groupby("source")}}, axis=1).T
+        dist = pd.DataFrame({side: g[f"{m}_{side}"].value_counts().reindex(LEVELS, fill_value=0) for side in "ab"}).T
+        print(f"## {m}\n{table.round(2).to_string()}\n\ndistribution\n{dist.to_string()}\n")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("labels", help="your filled-in dev.csv or holdout.csv")
+    ap.add_argument("against", help="a score.py --out directory, or another labeller's CSV")
+    ap.add_argument("--key", default=str(ANALYSIS_DIR / "labels" / "key.pq"))
+    a = ap.parse_args()
+    main(a.labels, a.against, a.key)

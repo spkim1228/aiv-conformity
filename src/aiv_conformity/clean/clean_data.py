@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from aiv_conformity import ROOT_PATH
 
 RAW_DIR = ROOT_PATH / "datastore" / "raw"
-CLEAN_DIR = ROOT_PATH / "datastore" / "cooked" / "cleaned"
+CLEAN_DIR = ROOT_PATH / "datastore" / "cooked" / "clean" / "orig"
 
 TIME_COLS = {"time", "start_time", "end_time"}
 

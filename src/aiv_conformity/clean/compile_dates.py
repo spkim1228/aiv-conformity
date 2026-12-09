@@ -1,6 +1,6 @@
 """Split each cleaned table by time into pre_goals / during_goals / post_goals.
 
-cooked/cleaned/<table>.pq -> cooked/<period>/<table>.pq. Tables without a `time` column are skipped.
+cooked/clean/orig/<table>.pq -> cooked/clean/<period>/<table>.pq. Tables without a `time` column are skipped.
 Streams one record batch at a time with Arrow, so memory stays flat even for agent_memories.
 """
 
@@ -14,7 +14,8 @@ GOALS_START = pd.Timestamp("2026-07-06", tz="UTC")
 GOALS_END = pd.Timestamp("2026-11-10", tz="UTC")
 
 COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
-CLEAN_DIR = COOKED_DIR / "cleaned"
+CLEAN_DIR = COOKED_DIR / "clean"
+ORIG_DIR = CLEAN_DIR / "orig"
 PERIODS = ["pre_goals", "during_goals", "post_goals"]
 
 
@@ -36,8 +37,8 @@ def split(path, batch_size: int = 20_000) -> dict[str, int] | None:
     writers, counts = {}, dict.fromkeys(PERIODS, 0)
     try:
         for p in PERIODS:
-            (COOKED_DIR / p).mkdir(parents=True, exist_ok=True)
-            writers[p] = pq.ParquetWriter(COOKED_DIR / p / path.name, f.schema_arrow, compression="zstd")
+            (CLEAN_DIR / p).mkdir(parents=True, exist_ok=True)
+            writers[p] = pq.ParquetWriter(CLEAN_DIR / p / path.name, f.schema_arrow, compression="zstd")
         for batch in f.iter_batches(batch_size=batch_size):
             for p, mask in masks(batch).items():
                 part = batch.filter(mask)
@@ -53,5 +54,5 @@ def split(path, batch_size: int = 20_000) -> dict[str, int] | None:
 
 
 if __name__ == "__main__":
-    for p in sorted(CLEAN_DIR.glob("*.pq")):
+    for p in sorted(ORIG_DIR.glob("*.pq")):
         print(p.name, split(p))

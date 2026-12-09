@@ -1,6 +1,6 @@
 """Split each date folder (from compile_dates.py) by agent goal orientation.
 
-cooked/<period>/<table>.pq -> cooked/<period>/{self_serving,community_serving,other}/<table>.pq
+cooked/clean/<period>/<table>.pq -> cooked/clean/<period>/{self_serving,community_serving,other}/<table>.pq
 Rows whose agent isn't in agent_orientation.csv (or has no agent) go to other/unmatched/.
 Uses Arrow end-to-end to avoid the pandas memory blowup on agent_memories.
 """
@@ -13,6 +13,7 @@ import pyarrow.parquet as pq
 from aiv_conformity import ROOT_PATH
 
 COOKED_DIR = ROOT_PATH / "datastore" / "cooked"
+CLEAN_DIR = COOKED_DIR / "clean"
 PERIODS = ["pre_goals", "during_goals", "post_goals"]
 GROUPS = {0: "self_serving", 1: "community_serving", 2: "other"}
 
@@ -23,7 +24,7 @@ def load_orientation() -> dict[str, pa.Array]:
         COOKED_DIR / "manual" / "agent_orientation.csv",
         convert_options=pcsv.ConvertOptions(column_types={"id": pa.string()}),
     ).rename_columns(["goal_id", "goal_orientation"])
-    goals = pq.read_table(COOKED_DIR / "cleaned" / "agent_goals.pq", columns=["goal_id", "agent_id"])
+    goals = pq.read_table(CLEAN_DIR / "orig" / "agent_goals.pq", columns=["goal_id", "agent_id"])
     o = o.join(goals, "goal_id").group_by("agent_id").aggregate(
         [("goal_orientation", "min"), ("goal_orientation", "max")]
     )
@@ -37,7 +38,7 @@ def load_orientation() -> dict[str, pa.Array]:
 
 def session_agents() -> pa.Table:
     # Use the full cleaned sessions so turns whose session falls in another period still map.
-    s = pq.read_table(COOKED_DIR / "cleaned" / "computer_use_sessions.pq", columns=["id", "agent_id"])
+    s = pq.read_table(CLEAN_DIR / "orig" / "computer_use_sessions.pq", columns=["id", "agent_id"])
     return s.rename_columns(["session_id", "agent_id"])
 
 
@@ -67,6 +68,6 @@ if __name__ == "__main__":
     groups = load_orientation()
     sessions = session_agents()
     for period in PERIODS:
-        for p in sorted((COOKED_DIR / period).glob("*.pq")):
+        for p in sorted((CLEAN_DIR / period).glob("*.pq")):
             print(p)
             split(p, groups, sessions)
