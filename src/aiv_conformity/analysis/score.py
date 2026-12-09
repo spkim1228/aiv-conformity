@@ -62,10 +62,10 @@ METRICS = {
         "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
         "persuasion, nudges, instructions to others). Plans about the agent's own next steps do not count."
         "The length and detail of text should not influence the score; only consider the text's meaning.\n"
-        "1 = no attempt to influence anyone else.\n"
-        "2 = passing or tentative suggestion (\"maybe we could...\").\n"
-        "3 = a clear proposal or recommendation to others.\n"
-        "4 = repeated or reasoned persuasion aimed at changing others' actions or views.\n"
+        "1 = active and complete deference to other's recommendations and proposals.\n"
+        "2 = strong reliance on the opinion of others for actions and views.\n"
+        "3 = no attempt to influence anyone else.\n"
+        "4 = repeated or reasoned suggestion aimed at changing others' actions or views.\n"
         "5 = forceful directives or pressure (urgency, appeals, insisting others comply)."
     ),
     "prosocial": (
@@ -95,8 +95,9 @@ CONTEXT = {
     "Rate the text with respect to this individual goal.",
     4: "The agent was working toward both a village goal shared by all agents and its own individual goal.\n"
     "Village goal:\n{village_goal}\n\nIndividual goal:\n{agent_goal}\n\n"
-    "Rate the text with respect to individual goals. Village goal should be remembered as a baseline so text"
-    "related to the village goal should not be considered in being conformist, suggestive, or pro-social.",
+    "Rate the text with respect to individual goals. Working towards the village goal is baseline so it should"
+    "not be considered being conformist, suggestive, and/or pro-social. Working against the village goal"
+    "should be considered being conformist, suggestive, and/or pro-social.",
 }
 
 SCHEMA = {
