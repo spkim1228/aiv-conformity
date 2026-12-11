@@ -1,6 +1,6 @@
 """Export a blind labelling set from the manifest.
 
-Draws ~n rows with non-empty text, stratified evenly over source x scenario x orientation, and splits
+Draws ~n rows with non-empty text, stratified evenly over source x condition x orientation, and splits
 each stratum in half into dev (rubric tuning) and holdout (score once, at the end).
 
 Writes to --out (default datastore/cooked/analysis/labels/):
@@ -21,7 +21,7 @@ import pandas as pd
 from aiv_conformity.analysis.score import ANALYSIS_DIR, CONTEXT, FILE_KEYS, MANIFEST, MAX_TEXT_CHARS, METRICS, fetch_texts, load_goal_text
 
 OUT_DIR = ANALYSIS_DIR / "labels"
-STRATA = ["source", "scenario", "orientation"]
+STRATA = ["source", "condition", "orientation"]
 
 
 def with_text(m: pd.DataFrame) -> pd.DataFrame:
@@ -43,7 +43,7 @@ def draw(m: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
 
 
 def context(row, goals) -> str:
-    return CONTEXT[row.scenario].format(
+    return CONTEXT[row.condition].format(
         village_goal=goals.get(row.village_goal_id, ""), agent_goal=goals.get(row.agent_goal_id, "")
     )
 

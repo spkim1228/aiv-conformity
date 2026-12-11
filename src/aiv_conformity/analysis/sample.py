@@ -6,9 +6,10 @@ sampling (--keep-empty to disable), so each cell gets n usable rows; cell_rows c
 
 Output: datastore/cooked/analysis/samples/manifest.pq (+ manifest.json recording n and the shuffle seed) with columns
   period, orientation, agent_id, source, text_col, id, time, cell_rows,
-  village_goal_id, agent_goal_id, scenario
+  village_goal_id, agent_goal_id, condition
 cell_rows = rows available in the cell, so thin cells (cell_rows < n) can be flagged later.
-scenario: 1 no goals, 2 village only, 3 agent only, 4 both (goals active at the row's time).
+condition: individual if the agent had an active individual goal at the row's time, else village.
+Rows in during_goals without an active agent goal (boundary rows) are dropped before sampling.
 """
 
 import argparse
@@ -75,8 +76,7 @@ def attach_goals(df: pd.DataFrame, village: pd.DataFrame, agent: pd.DataFrame) -
     df = pd.merge_asof(df, agent, left_on="_t", right_on="start_time", by="agent_id", direction="backward")
     df.loc[df["_t"] >= df["end_time"], "goal_id"] = None
     df = df.drop(columns=["start_time", "end_time", "_t"]).rename(columns={"goal_id": "agent_goal_id"})
-    # 1: neither, 2: village only, 3: agent only, 4: both
-    df["scenario"] = 1 + df["village_goal_id"].notna() + 2 * df["agent_goal_id"].notna()
+    df["condition"] = df["agent_goal_id"].notna().map({True: "individual", False: "village"})
     return df
 
 
@@ -92,12 +92,14 @@ def build(n: int, seed: int, keep_empty: bool = False, cooked_dir=COOKED_DIR) ->
                 if not path.exists():
                     continue
                 df = load_ids(path, sessions, text_col, keep_empty).dropna(subset=["agent_id"])
+                df = attach_goals(df, village, agent)
+                if period == "during_goals":
+                    df = df[df["condition"] == "individual"]
                 df["cell_rows"] = df.groupby("agent_id")["id"].transform("size")
                 df = df.sample(frac=1, random_state=seed).groupby("agent_id").head(n)
-                df = attach_goals(df, village, agent)
                 parts.append(df.assign(period=period, orientation=orientation, source=source, text_col=text_col))
     cols = ["period", "orientation", "agent_id", "source", "text_col", "id", "time", "cell_rows",
-            "village_goal_id", "agent_goal_id", "scenario"]
+            "village_goal_id", "agent_goal_id", "condition"]
     return pd.concat(parts, ignore_index=True)[cols]
 
 
