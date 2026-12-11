@@ -4,7 +4,7 @@ Draws ~n rows with non-empty text, stratified evenly over source x condition x o
 each stratum in half into dev (rubric tuning) and holdout (score once, at the end).
 
 Writes to --out (default datastore/cooked/analysis/labels/):
-  dev.csv, holdout.csv   what you label: label_id, context, text, <metric>..., notes. Context and text are
+  dev.csv, holdout.csv   what you label: label_id, context, text, <metric>..., <flag>..., notes. Context and text are
                          exactly what the scorer sends (goal context + end-trimmed text). No source,
                          orientation, period or scores. Rows are shuffled.
   dev_manifest.pq,       manifest rows for each split; pass to score.py --manifest.
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from aiv_conformity.analysis.score import ANALYSIS_DIR, CONTEXT, FILE_KEYS, MANIFEST, MAX_TEXT_CHARS, METRICS, fetch_texts, load_goal_text
+from aiv_conformity.analysis.score import ANALYSIS_DIR, CONTEXT, FILE_KEYS, MANIFEST, LABELS, MAX_TEXT_CHARS, fetch_texts, load_goal_text
 
 OUT_DIR = ANALYSIS_DIR / "labels"
 STRATA = ["source", "condition", "orientation"]
@@ -58,7 +58,7 @@ def main(manifest, out_dir, n, seed) -> None:
     s["text"] = s["text"].str[-MAX_TEXT_CHARS:]
 
     s.drop(columns=["text", "context"]).to_parquet(out_dir / "key.pq", index=False)
-    blank = {m: "" for m in METRICS} | {"notes": ""}
+    blank = {m: "" for m in LABELS} | {"notes": ""}
     for split, g in s.groupby("split"):
         g[["label_id", "context", "text"]].assign(**blank).to_csv(out_dir / f"{split}.csv", index=False)
         g.drop(columns=["text", "context", "label_id", "split"]).to_parquet(out_dir / f"{split}_manifest.pq", index=False)

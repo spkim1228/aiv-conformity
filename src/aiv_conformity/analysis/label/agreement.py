@@ -4,7 +4,8 @@
   python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv other_person_dev.csv
 
 Per metric, overall and per source: n, Spearman, quadratic weighted kappa, exact and within-1 agreement,
-Spearman of each rater with text length, and the score distributions. Rows blank on either side are skipped.
+Spearman of each rater with text length, and the score distributions.
+Per flag (0/1): n, Cohen's kappa, exact agreement, and the share each rater flagged 1. Rows blank on either side are skipped.
 Model rows count only if status == ok and not maybe_truncated.
 """
 
@@ -14,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from aiv_conformity.analysis.score import ANALYSIS_DIR, METRICS
+from aiv_conformity.analysis.score import ANALYSIS_DIR, FLAGS, LABELS, METRICS
 
 LEVELS = np.arange(1, 6)
 
@@ -32,15 +33,24 @@ def qwk(a: np.ndarray, b: np.ndarray) -> float:
     return np.nan if den == 0 else 1 - (w * o).sum() / den
 
 
+def kappa(a: pd.Series, b: pd.Series) -> float:
+    """Cohen's kappa for 0/1 labels."""
+    po = (a == b).mean()
+    pe = a.mean() * b.mean() + (1 - a.mean()) * (1 - b.mean())
+    return np.nan if pe == 1 else (po - pe) / (1 - pe)
+
+
 def load_labels(path) -> pd.DataFrame:
-    return pd.read_csv(path, usecols=["label_id", "text", *METRICS])
+    # reindex: label CSVs exported before a flag existed lack its column; treat it as unlabelled.
+    return pd.read_csv(path).reindex(columns=["label_id", "text", *LABELS])
 
 
 def load_model(scores_dir, key: pd.DataFrame) -> pd.DataFrame:
     d = pd.concat(pd.read_parquet(p) for p in sorted(Path(scores_dir).glob("part-*.pq")))
     d = d.drop_duplicates(["source", "id"], keep="last")
     d = d[(d["status"] == "ok") & ~d["maybe_truncated"].fillna(False)]
-    return key[["label_id", "source", "id"]].merge(d[["source", "id", *METRICS]], on=["source", "id"])[["label_id", *METRICS]]
+    d = d.reindex(columns=["source", "id", *LABELS])
+    return key[["label_id", "source", "id"]].merge(d, on=["source", "id"])[["label_id", *LABELS]]
 
 
 def stats(g: pd.DataFrame, metric: str) -> pd.Series:
@@ -72,6 +82,17 @@ def main(labels, against, key_path) -> None:
         table = pd.concat({"ALL": stats(g, m), **{s: stats(x, m) for s, x in g.groupby("source")}}, axis=1).T
         dist = pd.DataFrame({side: g[f"{m}_{side}"].value_counts().reindex(LEVELS, fill_value=0) for side in "ab"}).T
         print(f"## {m}\n{table.round(2).to_string()}\n\ndistribution\n{dist.to_string()}\n")
+    for f in FLAGS:
+        g = d.dropna(subset=[f"{f}_a", f"{f}_b"])
+        if g.empty:
+            print(f"## {f} (flag): no rows labelled on both sides\n")
+            continue
+        def fstats(x):
+            a, b = x[f"{f}_a"], x[f"{f}_b"]
+            return pd.Series({"n": len(x), "kappa": kappa(a, b), "exact": (a == b).mean(),
+                              "share_a": a.mean(), "share_b": b.mean()})
+        table = pd.concat({"ALL": fstats(g), **{s: fstats(x) for s, x in g.groupby("source")}}, axis=1).T
+        print(f"## {f} (flag)\n{table.round(2).to_string()}\n")
 
 
 if __name__ == "__main__":
