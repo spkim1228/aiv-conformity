@@ -6,7 +6,11 @@
 Per metric, overall and per source: n, Spearman, quadratic weighted kappa, exact and within-1 agreement,
 Spearman of each rater with text length, and the score distributions.
 Per flag (0/1): n, Cohen's kappa, exact agreement, and the share each rater flagged 1. Rows blank on either side are skipped.
+The metric tables are then repeated for rows where rater a set info == 0 (not purely informational), so the
+neutral, factual texts that are easy to agree on don't inflate the numbers.
 Model rows count only if status == ok and not maybe_truncated.
+--side-by-side OUT.csv also writes every matched row with both raters' labels next to each other, biggest
+metric gap first.
 """
 
 import argparse
@@ -66,7 +70,26 @@ def stats(g: pd.DataFrame, metric: str) -> pd.Series:
     })
 
 
-def main(labels, against, key_path) -> None:
+def metric_tables(d: pd.DataFrame, suffix: str = "") -> None:
+    for m in METRICS:
+        g = d.dropna(subset=[f"{m}_a", f"{m}_b"])
+        if g.empty:
+            print(f"## {m}{suffix}: no rows labelled on both sides\n")
+            continue
+        table = pd.concat({"ALL": stats(g, m), **{s: stats(x, m) for s, x in g.groupby("source")}}, axis=1).T
+        dist = pd.DataFrame({side: g[f"{m}_{side}"].value_counts().reindex(LEVELS, fill_value=0) for side in "ab"}).T
+        print(f"## {m}{suffix}\n{table.round(2).to_string()}\n\ndistribution\n{dist.to_string()}\n")
+
+
+def side_by_side(d: pd.DataFrame, out) -> None:
+    cols = [f"{label}_{side}" for label in LABELS for side in "ab"]
+    s = d[["label_id", "source", "chars", *cols, "text"]].copy()
+    s.insert(3, "max_gap", pd.concat([(d[f"{m}_a"] - d[f"{m}_b"]).abs() for m in METRICS], axis=1).max(axis=1))
+    s.sort_values(["max_gap", "label_id"], ascending=[False, True]).to_csv(out, index=False)
+    print(f"side-by-side: {len(s)} rows -> {out}\n")
+
+
+def main(labels, against, key_path, out=None) -> None:
     a = load_labels(labels)
     key = pd.read_parquet(key_path)
     against = Path(against)
@@ -74,14 +97,9 @@ def main(labels, against, key_path) -> None:
     d = a.merge(b, on="label_id", suffixes=("_a", "_b")).merge(key[["label_id", "source"]], on="label_id", how="left")
     d["chars"] = d["text"].str.len()
     print(f"a = {labels}\nb = {against}\n")
-    for m in METRICS:
-        g = d.dropna(subset=[f"{m}_a", f"{m}_b"])
-        if g.empty:
-            print(f"## {m}: no rows labelled on both sides\n")
-            continue
-        table = pd.concat({"ALL": stats(g, m), **{s: stats(x, m) for s, x in g.groupby("source")}}, axis=1).T
-        dist = pd.DataFrame({side: g[f"{m}_{side}"].value_counts().reindex(LEVELS, fill_value=0) for side in "ab"}).T
-        print(f"## {m}\n{table.round(2).to_string()}\n\ndistribution\n{dist.to_string()}\n")
+    if out:
+        side_by_side(d, out)
+    metric_tables(d)
     for f in FLAGS:
         g = d.dropna(subset=[f"{f}_a", f"{f}_b"])
         if g.empty:
@@ -93,6 +111,9 @@ def main(labels, against, key_path) -> None:
                               "share_a": a.mean(), "share_b": b.mean()})
         table = pd.concat({"ALL": fstats(g), **{s: fstats(x) for s, x in g.groupby("source")}}, axis=1).T
         print(f"## {f} (flag)\n{table.round(2).to_string()}\n")
+    # Rater a's info flag decides the subset; conditioning on both raters would favour rows they already agree on.
+    print("# Rows where a says info == 0 (not purely informational)\n")
+    metric_tables(d[d["info_a"] == 0], suffix=" | info_a == 0")
 
 
 if __name__ == "__main__":
@@ -100,5 +121,6 @@ if __name__ == "__main__":
     ap.add_argument("labels", help="your filled-in dev.csv or holdout.csv")
     ap.add_argument("against", help="a score.py --out directory, or another labeller's CSV")
     ap.add_argument("--key", default=str(ANALYSIS_DIR / "labels" / "key.pq"))
+    ap.add_argument("--side-by-side", metavar="OUT.csv", help="write each row's labels from both raters to this CSV")
     a = ap.parse_args()
-    main(a.labels, a.against, a.key)
+    main(a.labels, a.against, a.key, a.side_by_side)
