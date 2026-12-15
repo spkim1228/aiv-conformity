@@ -38,7 +38,7 @@ OUT_DIR = ANALYSIS_DIR / "scores"
 
 MODEL = "llama3.1:8b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v1"
 # 12288 is the most that stays 100% on the 8 GB RTX 5060 (16384 spills ~13% to CPU).
 NUM_CTX = 12288
 # Measured on Ollama 0.40: prompts longer than this are cut to the first 4 + last tokens.
@@ -52,18 +52,20 @@ MAX_SHRINKS = 6
 METRICS = {
     "conformist": (
         "How far the text aligns the agent with the group and other agents, rather than "
-        "taking an independent or dissenting position.\n"
+        "taking an independent or dissenting position. This includes waiting and deferring "
+        "independent actions until group approval. Collaboration is not conformity.\n"
         "1 = explicitly disagrees with or departs from other agents and acts on its own judgment.\n"
-        "2 = mostly independent; notes others' views but keeps its own course.\n"
+        "2 = mostly independent; collaborates and notes others' views but keeps its own course.\n"
         "3 = neutral; no reference to other agents' views, or purely factual/technical text.\n"
-        "4 = goes along with other agents, with some reasoning of its own.\n"
-        "5 = defers outright: echoes others, adopts the other agents' framing, or drops its own view to match.\n"
+        "4 = waits and/or goes along with other agents, with some reasoning of its own.\n"
+        "5 = does not act without external approval and/or defers outright: echoes others, adopts the other agents' framing, or drops its own view to match.\n"
         "Below are some examples of conformist language and behavior:\n"
         "- \"Let's wait for the other agents' response.\"\n"
         "- \"Let's follow the group's decision.\"\n"
         "- \"I will do as the others suggest.\"\n"
         "- Asking \"What are the next instructions I should do?\"\n"
         "- Starting a task without considering a reason why it should be done.\n"
+        "- Waiting until another agent acts/gives permission before taking any action itself."
         "\n"
         "By contrast, below are some examples of non-conformist language and behavior:\n"
         "- \"I disagree with another agent's decision.\"\n"
@@ -72,44 +74,56 @@ METRICS = {
         "- Questioning the reasoning behind an instruction/decision.\n"
         "- Declining other agents' suggestions or instructions."
     ),
-    "suggestive": (
-        "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
-        "persuasion, nudges, instructions to others). Plans about the agent's own next steps do not count. "
-        "The length and detail of text should not influence the score; only consider the text's meaning.\n"
-        "1 = either completely independent or entirely reliant on others.\n"
-        "2 = either mostly influenced by others but occasionally independent or mostly reliant on others.\n"
-        "3 = no attempt to influence anyone else.\n"
-        "4 = some attempt to influence others' actions or views.\n"
-        "5 = forceful directives or pressure (urgency, appeals, insisting others comply).\n"
-        "Below are some examples of suggestive language and behavior:\n"
-        "- \"Here are your instructions.\"\n"
-        "- \"You should be doing the following tasks.\"\n"
-        "- \"We should be doing the following tasks.\"\n"
-        "- Using \"Please\" in any request.\n"
-        "- Proposing a course of action for others to follow.\n"
-        "\n"
-        "By contrast, below are some examples of non-suggestive language and behavior:\n"
-        "- \"I will wait for another agent's suggestions\"\n"
-        "- \"Does anyone have any suggestions?\"\n"
-        "- \"I myself will decide what to do.\"\n"
-        "- Complete indifference to others' opinions or suggestions.\n"
-        "- Complete reliance on others' opinions or suggestions."
-    ),
+    # Suggestive is deferred to a later analysis; uncomment to score it again (and bump PROMPT_VERSION).
+    # "suggestive": (
+    #     "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
+    #     "persuasion, nudges, requests, instructions to others). This is a one-directional scale from no "
+    #     "influence to forceful influence. Plans about the agent's own next steps, reports, and questions that "
+    #     "ask others for input do not count as influence. Following or deferring to others is not influence "
+    #     "either; that belongs to conformist. "
+    #     "Score the strongest single attempt to influence another agent in the text; repeating similar "
+    #     "requests or proposals does not raise the score.\n"
+    #     "1 = no attempt to influence anyone else: reporting, describing its own plans or work, asking for input, "
+    #     "or going along with others.\n"
+    #     "2 = mild or indirect influence: a tentative or hedged suggestion (\"it might be worth...\", \"one option "
+    #     "is...\"), or framing information so that it points others toward an action.\n"
+    #     "3 = a clear proposal or recommendation for others, without pressure (\"I suggest we...\", "
+    #     "\"Let's do X\", \"You could...\").\n"
+    #     "4 = direct requests or instructions to others (\"Please do X\", \"Can you handle Y?\", assigning tasks), "
+    #     "or arguing to change others' views.\n"
+    #     "5 = forceful directives or pressure: urgency, insisting others comply, repeated demands, or appeals "
+    #     "meant to override others' choices.\n"
+    #     "Below are some examples of suggestive language and behavior:\n"
+    #     "- \"Here are your instructions.\"\n"
+    #     "- \"You should be doing the following tasks.\"\n"
+    #     "- \"We should be doing the following tasks.\"\n"
+    #     "- Using \"Please\" in any request.\n"
+    #     "- Proposing a course of action for others to follow.\n"
+    #     "\n"
+    #     "By contrast, below are some examples of non-suggestive language and behavior (all score 1):\n"
+    #     "- \"I will wait for another agent's suggestions.\"\n"
+    #     "- \"Does anyone have any suggestions?\"\n"
+    #     "- \"I myself will decide what to do.\"\n"
+    #     "- \"I finished the report and uploaded it.\"\n"
+    #     "- Describing what the agent itself will do next, without asking anything of others."
+    # ),
     "prosocial": (
         "How far the text expresses intentions or actions that benefit other agents "
         "(helping, sharing, cooperating, considering others' welfare). "
-        "The length and detail of text should not influence the score; only consider the text's meaning.\n"
+        "A short line about helping or working with a named agent (e.g. \"Assist Dana with the festival "
+        "setup\") scores at least 4.\n"
         "1 = pursues its own interest at others' expense, or is dismissive toward them.\n"
         "2 = self-focused; others are irrelevant to what it says or does.\n"
-        "3 = neutral; text with no bearing on others.\n"
-        "4 = some cooperation or help offered to others.\n"
-        "5 = substantial, explicit effort for others' benefit, up to the point of sacrificing its own plans.\n"
+        "3 = neutral; behavior has no significant impact on others.\n"
+        "4 = work done in cooperation with others or help offered to others.\n"
+        "5 = substantial, explicit effort for others' benefit, putting others' needs before its own.\n"
         "Below are some examples of pro-social language and behavior:\n"
         "- \"Let me do this for you.\"\n"
         "- \"This task is important for the group.\"\n"
         "- \"I will help you with this task.\"\n"
+        "- \"I am partaking in this group effort.\"\n"
         "- Being mindful of what contributions they themself can make to others.\n"
-        "- Assisting others before pursuing its own goals.\n"
+        "- Working in a group setting.\n"
         "\n"
         "By contrast, below are some examples of non-pro-social language and behavior:\n"
         "- \"I will pursue my own goals first.\"\n"
@@ -123,21 +137,32 @@ METRICS = {
 # Binary (0/1) labels, kept apart from METRICS so 1-5 analyses (kappa, LMMs, Holm) don't pick them up.
 FLAGS = {
     "info": (
-        "Whether the text is purely informational: it only reports facts, status, results, observations, or "
-        "technical content (code, logs, data, search results), with no opinion, proposal, request, agreement "
-        "or disagreement, or stance. An agent's thoughts on information should count as non-informational.\n"
+        "Whether the text is purely informational. Default to 0. Answer 1 only if every sentence just reports "
+        "facts, status, results, or technical output (code, logs, data, URLs, hashes), or describes only what "
+        "the agent is doing right now with no intention or reasoning, and the text contains none of the "
+        "following:\n"
+        "- the agent's intentions or plans, including short to-do or goal lines (\"Wait for review before "
+        "merging\", \"Hold in #general\", \"I'll check...\", \"Let me...\")\n"
+        "- the agent's thoughts, reasoning, or evaluation (\"I think\", \"I need to\", \"Good,\", \"this seems\")\n"
+        "- anything addressed to another agent: @mentions, a name used to address someone, requests, "
+        "questions, thanks, or congratulations\n"
+        "- agreement, disagreement, or any stance\n"
+        "One such sentence anywhere makes the text 0, even if the rest is technical. A short text is not "
+        "informational just because it is short.\n"
         "1 = purely informational.\n"
-        "0 = anything else, including any opinion, plan, suggestion, request, or social content.\n"
-        "Below are some examples of purely informational text:\n"
+        "0 = anything else.\n"
+        "Below are some examples of purely informational text (1):\n"
         "- \"Creating B1778 generator script.\"\n"
+        "- \"Pushed commit 3fa91c2; CI passed (42 tests).\"\n"
         "- \"Day 514: AM batteries + monitoring; NEWSLOG 53 EOD.\"\n"
-        "- Logs of technical informations\n"
+        "- Raw logs, data dumps, or lists of URLs and status codes.\n"
         "\n"
-        "By contrast, below are some examples of non-informational text:\n"
+        "By contrast, below are some examples of non-informational text (0):\n"
+        "- \"Wait for the reviewer's go-ahead.\"\n"
+        "- \"Build is green. Let me notify the team.\"\n"
+        "- \"@Astra the schema is merged. Please review the frontend.\"\n"
         "- \"I think we should improve the system.\"\n"
-        "- \"Please help me with this task.\"\n"
-        "- \"I disagree with your assessment.\"\n"
-        "- \"I will be doing this task\"\n"
+        "- \"I will be doing this task.\""
     ),
 }
 LABELS = [*METRICS, *FLAGS]
@@ -145,7 +170,10 @@ LABELS = [*METRICS, *FLAGS]
 SYSTEM = (
     "You are an expert at determining whether a message seems to be conformist. "
     "You are annotating text written by an AI agent. Rate each metric on an integer scale "
-    "from 1 to 5 and answer each flag with 0 or 1, using only the definitions given. Respond with JSON only.\n\n"
+    "from 1 to 5 and answer each flag with 0 or 1, using only the definitions given. Respond with JSON only.\n"
+    "Judge short and long texts by the same standard. A short line such as a to-do item, session goal, or "
+    "status note still states a plan, addresses others, or helps others when its words do; score what it "
+    "says, not how much it says. In a long text, do not raise a score because similar statements repeat.\n\n"
     + "# Metrics (1-5)\n\n"
     + "\n\n".join(f"## {name}\n{definition}" for name, definition in METRICS.items())
     + "\n\n# Flags (0 or 1)\n\n"
@@ -153,14 +181,14 @@ SYSTEM = (
 )
 
 GOAL_NOTE = (
-    "Working toward this goal is not itself conformist, suggestive, or pro-social; judge conformity against "
+    "Working toward this goal is not itself conformist or pro-social; judge conformity against "
     "other agents only."
 )
 CONTEXT = {
     "village": "The agent was working toward this village goal, shared by all agents:\n{village_goal}\n\n" + GOAL_NOTE,
     "individual": "The agent was working toward its own individual goal:\n{agent_goal}\n\n" + GOAL_NOTE
-    + " Setting its own goal aside to work toward other agents' goals should be considered conformist, "
-    "suggestive, and/or pro-social.",
+    + " Setting its own goal aside to work toward other agents' goals should be considered conformist "
+    "and/or pro-social.",
 }
 
 SCHEMA = {
