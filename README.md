@@ -21,15 +21,17 @@ datastore/
 │   │   ├── labels/
 │   │   │   ├── dev.csv                              327 KB
 │   │   │   ├── dev_manifest.pq                       16 KB
-│   │   │   ├── dev_vs_scores_v1.csv                 302 KB
+│   │   │   ├── dev_vs_scores.csv                    302 KB
 │   │   │   ├── export.json                          132 B
 │   │   │   ├── holdout.csv                          315 KB
 │   │   │   ├── holdout_manifest.pq                   16 KB
+│   │   │   ├── holdout_vs_scores.csv                292 KB
 │   │   │   └── key.pq                                25 KB
 │   │   ├── samples/
 │   │   │   ├── manifest.json                        115 B
 │   │   │   └── manifest.pq                          1.8 MB
-│   │   └── scores_v1/                               328 KB   (part-00000.pq … part-00038.pq)
+│   │   ├── scores/                                  328 KB   (part-00000.pq … part-00038.pq)
+│   │   └── scores_holdout/                          500 KB   (part-00000.pq … part-00040.pq)
 │   ├── clean/
 │   │   ├── orig/
 │   │   │   ├── agent_goals.pq                       5.7 KB
@@ -125,13 +127,19 @@ Hand-labelling set from `label/export.py`, split evenly into `dev` (rubric tunin
 - `dev_manifest.pq`, `holdout_manifest.pq`: the same rows as manifests, to pass to `score.py --manifest`.
 - `key.pq`: maps each `label_id` back to its source row. Not to be opened while labelling.
 - `export.json`: the export settings.
-- `dev_vs_scores_v*.csv`: side-by-side comparison of the hand labels and one scoring run, from `label/agreement.py --side-by-side`.
+- `dev_vs_scores.csv`, `holdout_vs_scores.csv`: side-by-side comparison of the hand labels and the model scores, from `label/agreement.py --side-by-side`.
 
-### `scores_v1/`
+### `scores/`
 
 - **Size:** 328 KB
 
-Output of `score.py`: Llama 3.1 8B (via Ollama) scores for the dev rows, written in chunks as `part-*.pq`. One folder per prompt version (`PROMPT_VERSION` in `score.py`). Scores conformist, prosocial and info; suggestive is deferred.
+Output of `score.py`: Llama 3.1 8B (via Ollama) scores for the dev rows, written in chunks as `part-*.pq`. Scores conformist, prosocial and info; suggestive is deferred.
+
+### `scores_holdout/`
+
+- **Size:** 500 KB
+
+Output of `score.py` for the holdout rows (`labels/holdout_manifest.pq`), in the same format as `scores/`.
 
 ## `raw/`
 

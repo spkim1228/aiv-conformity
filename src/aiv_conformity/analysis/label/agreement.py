@@ -1,6 +1,6 @@
 """Agreement between your labels and model scores (or a second labeller's CSV).
 
-  python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv datastore/cooked/analysis/scores_v2
+  python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv datastore/cooked/analysis/scores
   python -m aiv_conformity.analysis.label.agreement datastore/cooked/analysis/labels/dev.csv other_person_dev.csv
 
 Per metric, overall and per source: n, Spearman, quadratic weighted kappa, exact and within-1 agreement,

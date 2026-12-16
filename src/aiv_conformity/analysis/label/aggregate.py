@@ -3,7 +3,7 @@
 Counts only rows whose latest record is status == ok and not maybe_truncated. Per metric and flag: mean, sd, n (a flag's mean is the share of rows flagged 1).
 Also n_sampled (manifest rows in the cell) and cell_rows (rows available before sampling).
 
-  python -m aiv_conformity.analysis.label.aggregate --scores datastore/cooked/analysis/scores_v3 --manifest datastore/cooked/analysis/samples/manifest.pq
+  python -m aiv_conformity.analysis.label.aggregate --scores datastore/cooked/analysis/scores_full --manifest datastore/cooked/analysis/samples/manifest.pq
 Writes <scores>/aggregate.pq and .csv unless --out is given.
 """
 

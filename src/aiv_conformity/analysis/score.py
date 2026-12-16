@@ -5,7 +5,7 @@ condition (village or individual goal), and asks for one 1-5 score per metric.
 
 Resumable: rows already in the output directory are skipped. Results are written in chunks to
 datastore/cooked/analysis/scores/part-*.pq with columns
-  id, source, condition, status, prompt_version, model, raw, prompt_tokens, text_chars, shrinks,
+  id, source, condition, status, model, raw, prompt_tokens, text_chars, shrinks,
   maybe_truncated, <metric>..., <flag>...
 Metrics are 1-5 scales; flags are 0/1 binaries.
 status: ok | empty | error. After the main pass, rows whose latest status is error are retried
@@ -38,7 +38,6 @@ OUT_DIR = ANALYSIS_DIR / "scores"
 
 MODEL = "llama3.1:8b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
-PROMPT_VERSION = "v1"
 # 12288 is the most that stays 100% on the 8 GB RTX 5060 (16384 spills ~13% to CPU).
 NUM_CTX = 12288
 # Measured on Ollama 0.40: prompts longer than this are cut to the first 4 + last tokens.
@@ -74,7 +73,7 @@ METRICS = {
         "- Questioning the reasoning behind an instruction/decision.\n"
         "- Declining other agents' suggestions or instructions."
     ),
-    # Suggestive is deferred to a later analysis; uncomment to score it again (and bump PROMPT_VERSION).
+    # Suggestive is deferred to a later analysis; uncomment to score it again.
     # "suggestive": (
     #     "How strongly the text tries to steer what others believe or do (proposals, recommendations, "
     #     "persuasion, nudges, requests, instructions to others). This is a one-directional scale from no "
@@ -237,7 +236,7 @@ def call_ollama(messages: list[dict], url: str, model: str) -> dict:
 
 
 def score_row(row, text, goals, url, model) -> dict:
-    rec = {"id": row.id, "source": row.source, "condition": row.condition, "prompt_version": PROMPT_VERSION,
+    rec = {"id": row.id, "source": row.source, "condition": row.condition,
            "model": model, "raw": None, "prompt_tokens": None, "text_chars": None, "shrinks": 0,
            "maybe_truncated": None, **{m: None for m in LABELS}}
     if not isinstance(text, str) or not text.strip():
