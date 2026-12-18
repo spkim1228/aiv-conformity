@@ -2,6 +2,58 @@
 
 AI Village Data Exploration Grant Project
 
+Measures how conformist and prosocial agents' text is before, during and after the period when agents had individual goals, and whether agents with self-serving and community-serving goals changed differently.
+
+# Setup
+
+Requires Python 3.14 or later and [uv](https://docs.astral.sh/uv/).
+
+```
+uv sync
+```
+
+Scoring also needs [Ollama](https://ollama.com/) running locally with the model pulled (`ollama pull llama3.1:8b`), and all steps need the `datastore` symlink described under [Data](#data).
+
+# Pipeline
+
+Run from the root of this repository, in this order. `agent_orientation.csv` is made by hand and must exist before `split_orientation`.
+
+```
+# Clean
+uv run python -m aiv_conformity.clean.clean_data
+uv run python -m aiv_conformity.clean.compile_dates
+uv run python -m aiv_conformity.clean.split_orientation
+
+# Sample rows and export the hand-labelling set
+uv run python -m aiv_conformity.analysis.sample
+uv run python -m aiv_conformity.analysis.label.export
+
+# Score the dev and holdout rows
+A=datastore/cooked/analysis
+uv run python -m aiv_conformity.analysis.score --manifest $A/labels/dev_manifest.pq --out $A/scores
+uv run python -m aiv_conformity.analysis.score --manifest $A/labels/holdout_manifest.pq --out $A/scores_holdout
+
+# Compare with the hand labels (after filling in dev.csv and holdout.csv)
+uv run python -m aiv_conformity.analysis.label.agreement $A/labels/dev.csv $A/scores --side-by-side $A/labels/dev_vs_scores.csv
+uv run python -m aiv_conformity.analysis.label.agreement $A/labels/holdout.csv $A/scores_holdout --side-by-side $A/labels/holdout_vs_scores.csv
+
+# Score the full sample
+uv run python -m aiv_conformity.analysis.score --out $A/scores_full
+```
+
+Re-running `label.export` overwrites `dev.csv` and `holdout.csv`, including any labels filled in. `score` resumes where it left off, skipping rows already in the output folder.
+
+`label/aggregate.py` is optional: it summarizes a scores folder per agent × period × source × orientation. The notebook doesn't use it.
+
+# Analysis
+
+`src/aiv_conformity/analysis/analysis.ipynb` reads `samples/manifest.pq` and `scores_full/`. `conformist` is the primary metric and `prosocial` is exploratory.
+
+1. **Analysis 1:** changes between periods (during − pre, post − during, post − pre), all agents.
+2. **Analysis 2:** whether those changes differ between self-serving and community-serving agents (drops `other`).
+
+Each analysis is run with agent-level tests, a mixed model with a random intercept per agent, and a mixed model with random intercepts and period slopes. All are repeated on non-informational rows only (`info == 0`), and the mixed-model p-values are Holm-corrected.
+
 # Data
 
 All data is stored in the `datastore/` folder, which is symlinked to an external hard drive. To set this up, run the following command at the root of this repository:
@@ -10,7 +62,7 @@ All data is stored in the `datastore/` folder, which is symlinked to an external
 ln -s "/path/to/folder/location" "datastore"
 ```
 
-Snapshot taken 2026-12-15: 164 files, 20 GB.
+Snapshot taken 2026-12-18: 294 files, 20 GB.
 
 ## Tree
 
@@ -31,7 +83,8 @@ datastore/
 │   │   │   ├── manifest.json                        115 B
 │   │   │   └── manifest.pq                          1.8 MB
 │   │   ├── scores/                                  328 KB   (part-00000.pq … part-00038.pq)
-│   │   └── scores_holdout/                          500 KB   (part-00000.pq … part-00040.pq)
+│   │   ├── scores_full/                             2.1 MB   (part-00000.pq … part-00087.pq)
+│   │   └── scores_holdout/                          344 KB   (part-00000.pq … part-00040.pq)
 │   ├── clean/
 │   │   ├── orig/
 │   │   │   ├── agent_goals.pq                       5.7 KB
@@ -79,7 +132,7 @@ datastore/
 
 All data that has been modified and any analysis outputs of data are held in this folder.
 
-## `cooked/manual
+## `cooked/manual/`
 
 Hand-made inputs used by the cleaning scripts.
 
@@ -119,11 +172,11 @@ Output of `sample.py`. `manifest.pq` is a random sample of row ids, 60 per perio
 
 ### `labels/`
 
-- **Size:** 1.0 MB
+- **Size:** 1.3 MB
 
-Hand-labelling set from `label/export.py`, split evenly into `dev` (rubric tuning) and `holdout` (scored once, at the end).
+Hand-labelling set from `label/export.py`, split evenly into `dev` (90 rows, rubric tuning) and `holdout` (90 rows, scored once, at the end).
 
-- `dev.csv`, `holdout.csv`: the rows to label by hand (goal context, agent text, one column per metric and flag, notes).
+- `dev.csv`, `holdout.csv`: the hand-labelled rows (goal context, agent text, one column per metric and flag, notes).
 - `dev_manifest.pq`, `holdout_manifest.pq`: the same rows as manifests, to pass to `score.py --manifest`.
 - `key.pq`: maps each `label_id` back to its source row. Not to be opened while labelling.
 - `export.json`: the export settings.
@@ -135,9 +188,15 @@ Hand-labelling set from `label/export.py`, split evenly into `dev` (rubric tunin
 
 Output of `score.py`: Llama 3.1 8B (via Ollama) scores for the dev rows, written in chunks as `part-*.pq`. Scores conformist, prosocial and info; suggestive is deferred.
 
+### `scores_full/`
+
+- **Size:** 2.1 MB
+
+Output of `score.py` for the whole sample (`samples/manifest.pq`): all 31,302 rows scored, none truncated. This is what `analysis.ipynb` reads. Same format as `scores/`, but without the `prompt_version` column, which was removed from `score.py` before this run.
+
 ### `scores_holdout/`
 
-- **Size:** 500 KB
+- **Size:** 344 KB
 
 Output of `score.py` for the holdout rows (`labels/holdout_manifest.pq`), in the same format as `scores/`.
 
